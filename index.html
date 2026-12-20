@@ -72,7 +72,7 @@ summary{cursor:pointer;font-weight:600}
       <input id="amt" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Amount">
       <select id="cat"></select>
       <input id="date" type="date">
-      <input id="note" type="text" placeholder="Note (optional)" maxlength="80">
+      <input id="note" type="text" placeholder="Description (picks category)" maxlength="80">
       <button class="add full" id="addb">Add expense</button>
     </div>
   </div>
@@ -106,6 +106,7 @@ summary{cursor:pointer;font-weight:600}
       <button class="add alt" id="copyb">Copy month as text</button>
       <button class="add alt" id="expb">Download backup</button>
       <button class="add alt full" id="resb">Restore from backup</button>
+      <button class="add alt full" id="rstb">Reset learned categories</button>
     </div>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </div>
@@ -115,14 +116,14 @@ summary{cursor:pointer;font-weight:600}
 const CUR="USD"; // change to EUR, GBP, CAD, etc.
 const CATS={Food:"#e07a3f",Groceries:"#6aa84f",Transport:"#4a86c5",Housing:"#8e6bbf",Bills:"#c9a227",Shopping:"#d4577e",Health:"#2fa89a",Fun:"#e0584f",Other:"#8a8a82"};
 const KW={
- Food:["coffee","lunch","dinner","breakfast","restaurant","pizza","burger","cafe","starbucks","takeout","doordash","snack","drink","brunch","tea"],
+ Food:["coffee","lunch","dinner","breakfast","restaurant","pizza","burger","cafe","starbucks","takeout","doordash","snack","drink","brunch","tea","boba","bubble tea","milk tea","smoothie","juice","ice cream","dessert","bakery","donut","sushi","ramen","taco","chipotle","mcdonalds","wendys","kfc","chick-fil-a","noodle","bbq","wings","sandwich","bagel","latte","matcha","dunkin","food","meal","eat","fries","salad","boba tea","uber eats","grubhub","wine","beer"],
  Groceries:["grocery","groceries","walmart","costco","aldi","kroger","market","supermarket","trader"],
- Transport:["gas","uber","lyft","bus","train","metro","parking","toll","fuel","taxi","subway","car wash"],
+ Transport:["gas","uber","lyft","bus","train","metro","parking","toll","fuel","taxi","subway","car wash","flight","airfare","ride","ev charging","oil change"],
  Housing:["rent","mortgage","furniture","repair","hoa"],
  Bills:["electric","water","internet","phone","wifi","insurance","subscription","netflix","spotify","bill","utilities"],
  Shopping:["amazon","clothes","shoes","target","shopping","gift"],
  Health:["doctor","pharmacy","medicine","gym","dentist","health","vitamin"],
- Fun:["movie","game","concert","bar","fun","ticket","party","trip","hotel","drinks"]
+ Fun:["movie","game","concert","bar","fun","ticket","party","trip","hotel","drinks","movies","games","bowling","arcade","club","show"]
 };
 const KEY="spend-v1";
 const $=id=>document.getElementById(id);
@@ -130,9 +131,9 @@ const money=(n,d)=>n.toLocaleString(undefined,{style:"currency",currency:CUR,max
 const pad=n=>String(n).padStart(2,"0");
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
 const mk=(s,t,c)=>{const e=document.createElement(s);if(t!=null)e.textContent=t;if(c)e.className=c;return e};
-let S={items:[],budgets:{}},view=new Date(),filter="All";view.setDate(1);
+let touched=false,S={items:[],budgets:{},rules:{}},view=new Date(),filter="All";view.setDate(1);
 
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY)||"{}");S.items=d.items||[];S.budgets=d.budgets||{}}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY)||"{}");S.items=d.items||[];S.budgets=d.budgets||{};S.rules=d.rules||{}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert("Couldn’t save. Private browsing can block storage.")}}
 const mkey=d=>d.getFullYear()+"-"+pad(d.getMonth()+1);
 const uid=()=>"e"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -189,14 +190,16 @@ function add(){
   const amount=parseFloat($("amt").value);
   if(!(amount>0)){$("amt").focus();return}
   const it={id:uid(),amount:Math.round(amount*100)/100,category:$("cat").value,date:$("date").value||today(),note:$("note").value.trim()};
-  S.items.push(it);save();$("amt").value="";$("note").value="";
+  if(it.note){const kw=guess(it.note,false),key=it.note.toLowerCase();if(kw===it.category)delete S.rules[key];else if(touched)S.rules[key]=it.category}
+  touched=false;S.items.push(it);save();$("amt").value="";$("note").value="";
   view=new Date(it.date+"T00:00");view.setDate(1);render();
 }
 
-function guess(t){
+function guess(t,useRules){
   t=t.toLowerCase();
+  if(useRules!==false)for(const k in S.rules)if(k.length>2&&t.includes(k))return S.rules[k];
   for(const c of Object.keys(CATS))if(c!=="Other"&&t.includes(c.toLowerCase()))return c;
-  for(const [c,w] of Object.entries(KW))if(w.some(x=>new RegExp("\\b"+x+"\\b").test(t)))return c;
+  for(const [c,w] of Object.entries(KW))if(w.some(x=>new RegExp("\\b"+x+"s?\\b").test(t)))return c;
   return "Other";
 }
 function parse(text){
@@ -280,11 +283,13 @@ function restore(f){
 Object.keys(CATS).forEach(k=>{const o=document.createElement("option");o.value=o.textContent=k;$("cat").append(o)});
 $("date").value=today();
 $("addb").onclick=add;
+$("cat").onchange=()=>{touched=true};
+$("note").addEventListener("input",()=>{if(touched)return;const v=$("note").value.trim();if(v)$("cat").value=guess(v)});
 $("amt").addEventListener("keydown",e=>{if(e.key==="Enter")add()});
 $("prev").onclick=()=>{view.setMonth(view.getMonth()-1);render()};
 $("next").onclick=()=>{view.setMonth(view.getMonth()+1);render()};
 $("impb").onclick=doImport;$("bsave").onclick=saveB;$("copyb").onclick=copyText;$("expb").onclick=exportData;
-$("resb").onclick=()=>$("file").click();$("file").onchange=e=>{restore(e.target.files[0]);e.target.value=""};
+$("resb").onclick=()=>$("file").click();$("rstb").onclick=()=>{S.rules={};save();alert("Learned categories cleared.")};$("file").onchange=e=>{restore(e.target.files[0]);e.target.value=""};
 load();buildB();render();
 </script>
 </body>
